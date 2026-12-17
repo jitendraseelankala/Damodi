@@ -89,6 +89,6 @@ Duffel and LiteAPI are mocked with fixed prices: £570 for the flight and £380 
 Claude (Anthropic) did three things:
 - researched the payment options in the providers' public docs
 - fixed the errors on the code
-- wrote the tests and evals
+- helped in writing the tests and evals
 
 
