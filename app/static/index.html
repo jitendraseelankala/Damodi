@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Damodi: book the whole trip</title>
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; background: #f6f6f4; color: #1d1d1b; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; color: #666; }
+  section { background: #fff; border: 1px solid #e3e3df; border-radius: 10px; padding: 16px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #eee; }
+  .amt { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .total { font-size: 18px; border-bottom: 0; }
+  .muted { color: #777; font-size: 13px; }
+  button { font: inherit; padding: 10px 18px; border-radius: 8px; border: 0; background: #1d4ed8; color: #fff; cursor: pointer; }
+  button[disabled] { opacity: .5; cursor: wait; }
+  button.secondary { background: #e5e7eb; color: #111; }
+  .notice { padding: 10px 12px; border-radius: 8px; margin-top: 12px; white-space: pre-wrap; }
+  .ok { background: #ecfdf3; border: 1px solid #a7f3d0; } .warn { background: #fffbeb; border: 1px solid #fcd34d; } .err { background: #fef2f2; border: 1px solid #fca5a5; }
+  form.trav { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+  form.trav input, form.trav select { font: inherit; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; }
+  #log { height: 360px; overflow-y: auto; border: 1px solid #eee; border-radius: 8px; padding: 10px; background: #fafafa; }
+  .msg { margin: 6px 0; } .msg.user { text-align: right; } .msg span { display: inline-block; padding: 6px 10px; border-radius: 10px; max-width: 85%; text-align: left; }
+  .msg.user span { background: #dbeafe; } .msg.bot span { background: #fff; border: 1px solid #e5e5e5; }
+  #chatform { display: flex; gap: 8px; margin-top: 8px; } #chatform input { flex: 1; font: inherit; padding: 8px; border: 1px solid #ccc; border-radius: 6px; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>Your trip</h1>
+    <div class="muted" id="status">Loading live offers…</div>
+    <div id="trip"></div>
+    <form class="trav" id="trav">
+      <select name="title"><option>mr</option><option>ms</option><option>mrs</option><option>dr</option></select>
+      <select name="gender"><option value="m">m</option><option value="f">f</option></select>
+      <input name="given_name" value="Alex" required>
+      <input name="family_name" value="Tester" required>
+      <input name="born_on" value="1990-04-12" required>
+      <input name="phone_number" value="+442071838750" required>
+      <input name="email" value="alex.tester@example.com" required style="grid-column: span 2">
+    </form>
+    <div style="display:flex; gap:8px">
+      <button id="book">Book now</button>
+      <button class="secondary" id="reset">Reset to the default trip</button>
+    </div>
+    <div id="result"></div>
+  </section>
+  <section>
+    <h2>Trip assistant</h2>
+    <div id="log"><div class="msg bot"><span>Tell me where and when, e.g. "London to Paris on the 14th, back on the 16th, a hotel near the office in La Défense." I fill in the trip; you review it and press Book now.</span></div></div>
+    <form id="chatform"><input id="msg" placeholder="Type your request…" autocomplete="off"><button>Send</button></form>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let accepted = null;   // prices the traveller agreed to after a change
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = (a, c) => { try { return new Intl.NumberFormat("en-GB", {style: "currency", currency: c}).format(a); } catch { return a + " " + c; } };
+const time = (s) => s ? s.replace("T", " ").slice(0, 16) : "";
+
+function render(trip) {
+  if (!trip) return;
+  const f = trip.flight, h = trip.hotel;
+  let html = "";
+  if (f) {
+    const legs = f.slices.map((sl, i) => `${i ? "Return" : "Outbound"}: ${sl.map(s => `${esc(s.flight_number)} ${esc(s.origin)} ${time(s.departing_at)} → ${esc(s.destination)} ${time(s.arriving_at)}`).join(", ")}`).join("<br>");
+    html += `<div class="row"><div><b>Flight</b>, ${esc(f.airline)}<br><span class="muted">${legs}</span></div><div class="amt">${fmt(f.total, f.currency)}</div></div>`;
+  } else html += `<div class="row muted">No flight yet</div>`;
+  if (h) {
+    html += `<div class="row"><div><b>Hotel</b>, ${esc(h.name)}<br><span class="muted">${esc(h.room_name)} · ${h.rooms} room(s) · ${esc(h.checkin)} to ${esc(h.checkout)} · ${h.refundable ? "refundable" : "non-refundable"}</span></div><div class="amt">${fmt(h.total, h.currency)}</div></div>`;
+  } else html += `<div class="row muted">No hotel yet</div>`;
+  const tot = Object.entries(trip.totals).map(([c, a]) => fmt(a, c)).join(" + ");
+  html += `<div class="row total"><div><b>Total</b></div><div class="amt">${tot || "–"}</div></div>`;
+  if (trip.notes?.length) html += `<div class="muted">${trip.notes.map(esc).join("<br>")}</div>`;
+  $("#trip").innerHTML = html;
+}
+
+async function load(refresh = false) {
+  $("#status").textContent = "Loading live offers…";
+  const r = await fetch("/api/trip" + (refresh ? "?refresh=true" : ""));
+  const j = await r.json();
+  if (!r.ok) { $("#status").textContent = j.error; render(j.trip); return; }
+  $("#status").textContent = "Prices fetched live from Duffel (test) and LiteAPI (sandbox).";
+  accepted = null; render(j);
+}
+
+$("#book").onclick = async () => {
+  const btn = $("#book"); btn.disabled = true; $("#result").innerHTML = `<div class="notice">Booking…</div>`;
+  const traveller = Object.fromEntries(new FormData($("#trav")));
+  const r = await fetch("/api/book", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({traveller, accepted})});
+  const j = await r.json(); btn.disabled = false;
+  if (!r.ok) { $("#result").innerHTML = `<div class="notice err">${esc(j.error)}</div>`; return; }
+  render(j.trip);
+  const res = j.result;
+  if (res.status === "price_changed") {
+    accepted = {};
+    res.price_changes.forEach(c => accepted[c.part] = c.now);
+    $("#result").innerHTML = `<div class="notice warn"><b>Price changed. Nothing was booked.</b>\n` +
+      res.price_changes.map(c => `${c.part}: was ${esc(c.was)}, now ${esc(c.now)}`).join("\n") +
+      `\nPress Book now again to accept the new prices.</div>`;
+    btn.textContent = "Book now at the new price";
+    return;
+  }
+  accepted = null; btn.textContent = "Book now";
+  const cls = res.status === "booked" ? "ok" : res.status === "partial" ? "warn" : "err";
+  let out = res.messages.map(esc).join("\n");
+  if (res.flight) out += `\n\nFlight: Duffel order ${esc(res.flight.order_id)}, airline reference <b>${esc(res.flight.booking_reference)}</b>${res.flight.cancelled ? " (cancelled)" : ""}`;
+  if (res.hotel) out += `\nHotel: LiteAPI booking <b>${esc(res.hotel.booking_id)}</b>, hotel confirmation ${esc(res.hotel.confirmation)}${res.hotel.cancelled ? " (cancelled)" : ""}`;
+  if (res.charge) out += `\nStripe: ${esc(JSON.stringify(res.charge))}`;
+  $("#result").innerHTML = `<div class="notice ${cls}">${out}</div>`;
+};
+$("#reset").onclick = () => load(true);
+
+function say(who, text) {
+  const d = document.createElement("div"); d.className = "msg " + who;
+  d.innerHTML = `<span>${esc(text)}</span>`; $("#log").appendChild(d); $("#log").scrollTop = 1e9;
+}
+$("#chatform").onsubmit = async (e) => {
+  e.preventDefault(); const text = $("#msg").value.trim(); if (!text) return;
+  $("#msg").value = ""; say("user", text); say("bot", "…");
+  const r = await fetch("/api/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({message: text})});
+  const j = await r.json(); $("#log").lastChild.remove();
+  say("bot", r.ok ? j.reply : "Error: " + j.error);
+  if (j.trip) { render(j.trip); accepted = null; $("#book").textContent = "Book now"; }
+};
+load();
+</script>
+</body>
+</html>
